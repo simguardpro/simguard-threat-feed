@@ -1,0 +1,4 @@
+# One site per line. A site listed here is never flagged.
+corsproxy.io
+isharkvpn.com
+rplant.xyz

@@ -1,0 +1,41 @@
+name: Scam site list
+
+# Rebuilds the signed scam website list that the SIMGUARD app downloads.
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # four times a day
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scam-sites
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and sign the list
+        env:
+          SCAM_SITES_SIGNING_KEY: ${{ secrets.SCAM_SITES_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          printf '%s\n' "$SCAM_SITES_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          python3 scripts/build_scam_sites.py build --out scam_sites --key "$RUNNER_TEMP/key.pem" --cache "$RUNNER_TEMP/cache"
+          rm -f "$RUNNER_TEMP/key.pem"
+
+      - name: Publish
+        run: |
+          set -eu
+          git config user.name "scam-sites-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scam_sites
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git commit -q -m "Scam site list $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q
