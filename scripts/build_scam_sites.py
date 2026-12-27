@@ -22,7 +22,8 @@ Sources and licences: PhishDestroy "destroylist" (MIT). Cleaning uses the Majest
 none of them is redistributed.
 Standard library only; signing uses the openssl command.
 """
-import argparse, csv, datetime, hashlib, io, json, os, re, subprocess, sys, urllib.request
+import argparse, csv, datetime, hashlib, http.client, io, json, os, re, subprocess, sys, time
+import urllib.error, urllib.request
 
 SOURCES = {
     "live": "https://raw.githubusercontent.com/phishdestroy/destroylist/main/dns/active_domains.txt",
@@ -38,6 +39,7 @@ MIN_SITES, MAX_SITES = 20_000, 600_000      # outside this the sources are broke
 MAX_SHRINK = 0.5                             # the list may not lose half its sites in one run
 REBUILD_AFTER_CHANGES = 4_000
 REBUILD_AFTER_DAYS = 21
+RETRY_WAITS = (5, 20, 45)                    # a source that is busy gets three more tries
 HOST_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
 
@@ -46,7 +48,22 @@ def fetch(url, cache, name, offline):
     if offline:
         return open(path, "rb").read()
     req = urllib.request.Request(url, headers={"User-Agent": "scam-site-list-builder"})
-    data = urllib.request.urlopen(req, timeout=120).read()
+    data = None
+    for wait in RETRY_WAITS + (None,):
+        try:
+            data = urllib.request.urlopen(req, timeout=120).read()
+            break
+        except urllib.error.HTTPError as e:
+            # A missing or forbidden file will not fix itself; a busy server will.
+            if wait is None or not (e.code in (408, 425, 429) or e.code >= 500):
+                raise
+            why = "HTTP %d" % e.code
+        except (OSError, http.client.HTTPException) as e:   # no connection, timeout, download cut short
+            if wait is None:
+                raise
+            why = type(e).__name__
+        print("%s: %s, trying again in %ds" % (name, why, wait), file=sys.stderr)
+        time.sleep(wait)
     if path:
         os.makedirs(cache, exist_ok=True)
         open(path, "wb").write(data)
